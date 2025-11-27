@@ -63,7 +63,7 @@ class NormWithEmbedding(nn.Module):
         Returns:
             torch.Tensor : Output feature map tensor.
         """
-        t = interpolate(t, size=x.shape[2:], mode="bilinear")
+        t = interpolate(t, size=x.shape[2:], mode="bilinear") #rishi
         emb = self.t_emb.forward(t)
         if c_emb is not None:
             emb = emb + unsqueeze_as(c_emb, emb, 1)
@@ -78,7 +78,6 @@ class NormWithEmbedding(nn.Module):
         else:
             x = self.norm(x + emb)
         return x
-
 
 @dataclass
 class ResBlockCfg:

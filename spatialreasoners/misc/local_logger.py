@@ -15,8 +15,10 @@ class LocalLogger(Logger):
         super().__init__()
         self.experiment = None
         self.output_dir = output_dir / self.name
-        
-        os.system(f"rm -r {self.output_dir}")
+        try:
+            os.system(f"rm -r {self.output_dir}")
+        except:
+            pass
 
     @property
     def name(self):

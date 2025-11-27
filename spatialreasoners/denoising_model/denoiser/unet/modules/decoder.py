@@ -2,7 +2,7 @@ from copy import deepcopy
 from dataclasses import dataclass, fields
 
 import torch
-from jaxtyping import Float
+from jaxtyping import Float, Bool
 from torch import Tensor, nn
 
 from spatialreasoners.misc.nn_module_tools import constant_init
@@ -16,6 +16,7 @@ from .embed_sequential import EmbedSequential
 from .multi_head_attention import MultiHeadAttention, MultiHeadAttentionCfg
 from .res_block import ResBlock, ResBlockCfg
 from .upsample import Upsample, UpsampleCfg
+from .cross_attention import CrossAttention, CrossAttentionCfg
 
 
 @dataclass
@@ -26,6 +27,7 @@ class DecoderCfg:
     res_block_cfg: ResBlockCfg
     attention_cfg: MultiHeadAttentionCfg
     upsample_cfg: UpsampleCfg
+    crossattention_cfg: CrossAttentionCfg
     out_norm: Norm = "group"
     out_act: Activation = "silu"
 
@@ -42,8 +44,10 @@ class Decoder(nn.Module):
         res_block_cfg: ResBlockCfg,
         attention_cfg: MultiHeadAttentionCfg,
         upsample_cfg: UpsampleCfg,
+        crossattention_cfg: CrossAttentionCfg,
+        use_text_conditioning: bool = True,
         out_norm: Norm = "group",
-        out_act: Activation = "silu"
+        out_act: Activation = "silu",
     ) -> None:
         super(Decoder, self).__init__()
         attention = to_list(attention, len(hid_dims))
@@ -66,6 +70,14 @@ class Decoder(nn.Module):
                         attention_cfg,
                         cur_dim,
                     ))
+
+                #rishi
+                if use_text_conditioning:
+                        layers.append(CrossAttention(
+                            query_dim=cur_dim,
+                            cross_attention_dim=crossattention_cfg.cross_attention_dim
+                        ))
+
                 if level != len(hid_dims) - 1 and idx == num_blocks[len(num_blocks) - 1 - level]:
                     layers.append(Upsample.from_config(
                         upsample_cfg,
@@ -104,10 +116,26 @@ class Decoder(nn.Module):
         h: Float[Tensor, "batch d_in height width"],
         hs: list[Float[Tensor, "batch _ _ _"]], 
         t: Float[Tensor, "batch 1 orig_height orig_width"],
-        c_emb: Float[Tensor, "#batch d_hid"] | None = None
+        c_emb: Float[Tensor, "#batch d_hid"] | None = None,
+        text_embeddings: Float[Tensor, "#batch d_hid"] | None = None,
+        text_embeddings_mask: Bool[Tensor, "#batch d_hid"] | None = None,
     ) -> Float[Tensor, "batch d_out orig_height orig_width"]:
         for block in self.blocks:
             h = torch.cat((h, hs.pop()), dim=1)
-            h = block(h, t, c_emb, hs[-1].shape[-2:] if hs else None)
+            #rishi
+            if isinstance(block, CrossAttention) and text_embeddings is not None:
+                # Reshape x for cross-attention: [batch, channels, height, width] -> [batch, height*width, channels]
+                b, c, height, width = h.shape
+                h_flat = h.view(b, c, height * width).transpose(1, 2)  # [batch, h*w, channels]
+                
+                # Apply cross-attention
+                h_attended = block(h_flat, text_embeddings, text_embeddings_mask)
+                
+                # Reshape back: [batch, h*w, channels] -> [batch, channels, height, width]
+                h = h_attended.transpose(1, 2).view(b, c, height, width)
+
+            #rishi
+            else:
+                h = block(h, t, c_emb, hs[-1].shape[-2:] if hs else None, text_embeddings=text_embeddings, text_embeddings_mask=text_embeddings_mask)
         out = self.out(h)
         return out

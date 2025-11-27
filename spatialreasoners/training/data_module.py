@@ -125,6 +125,7 @@ class DataModule(LightningDataModule):
             self.data_loader_cfg.train.batch_size,
             shuffle=True if not isinstance(self.train_data, IterableDataset) else None,
             num_workers=self.data_loader_cfg.train.num_workers,
+            collate_fn=self.train_data.collate_fn,
             drop_last=not DEBUG,  # drop last incomplete batch to avoid recompilation
             persistent_workers=self.get_persistent(self.data_loader_cfg.train),
         )

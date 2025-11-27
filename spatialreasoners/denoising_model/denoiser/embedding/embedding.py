@@ -14,7 +14,7 @@ class EmbeddingCfg:
     d_out (int): The dimensionality of the output embedding (after MLP).
     act (str): Name of activation layer. Default: SiLU.
     """
-    d_emb: int
+    d_emb: int = 256
     act: Activation = "silu"
 
 

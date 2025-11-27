@@ -8,7 +8,7 @@ from torch import Tensor
 from torch.nn import functional as F
 
 from . import register_variable_mapper
-from .autoencoder import AutoencoderCfg
+from .autoencoder import AutoencoderCfg, get_autoencoder
 from .variable_mapper import VariableMapper, VariableMapperCfg
 
 
@@ -18,7 +18,7 @@ class ImageVariableMapperCfg(VariableMapperCfg):
     # Might make sense to increase sigma for larger resolutions
     dependency_matrix_sigma: float = 2.0
     # TODO this should be ImageAutoencoderCfg but the autoencoder registry relies on AutoencoderCfg type for dacite type hooks!
-    autoencoder: AutoencoderCfg | None = None
+    autoencoder: AutoencoderCfg | None = field(default=None)
 
 
 T = TypeVar("T", bound=ImageVariableMapperCfg)
@@ -77,11 +77,28 @@ class ImageVariableMapper(VariableMapper[T]):
             Float[Tensor, "batch 1 height width"] | Bool[Tensor, "batch 1 height width"]
         ),
     ) -> Float[Tensor, "batch num_variables"] | Bool[Tensor, "batch num_variables"]:
+        """
+        Convert unstructured mask to variables.
+        If autoencoder is present, mask should be in original pixel space.
+        """
+        # If autoencoder is present, we need to downscale the mask to match the latent space
+        if self.autoencoder is not None:
+            # Downscale mask to match latent space dimensions
+            latent_h = self.unstructured_sample_shape[1]
+            latent_w = self.unstructured_sample_shape[2]
+            mask = F.interpolate(
+                mask.float(),
+                size=(latent_h, latent_w),
+                mode='nearest'
+            )
+            if mask.dtype == torch.bool:
+                mask = mask.bool()
+
         mask_rearranged = rearrange(
             mask,
-            "b 1 (w p1) (h p2) -> b (w h) (p1 p2)",
-            w=self.grid_shape[0],
-            h=self.grid_shape[1],
+            "b 1 (h p1) (w p2) -> b (h w) (p1 p2)",
+            h=self.grid_shape[0],
+            w=self.grid_shape[1],
             p1=self.cfg.variable_patch_size,
             p2=self.cfg.variable_patch_size,
         )
@@ -102,15 +119,17 @@ class ImageVariableMapper(VariableMapper[T]):
         reshaped = mask.reshape(
             mask.shape[0], 1, self.grid_shape[0], self.grid_shape[1]
         )
+    
         # Use nearest neighbor interpolation to effectively broadcast
         expanded = F.interpolate(
             reshaped,
             scale_factor=(self.cfg.variable_patch_size, self.cfg.variable_patch_size),
             mode="nearest",
         )
-
-        if self.autoencoder is not None:
-            expanded = F.interpolate(expanded, scale_factor=self.autoencoder.downscale_factor, mode="nearest")
+       
+        #rishi
+        # if self.autoencoder is not None:
+        #     expanded = F.interpolate(expanded, scale_factor=self.autoencoder.downscale_factor, mode="nearest")
 
         return expanded
 

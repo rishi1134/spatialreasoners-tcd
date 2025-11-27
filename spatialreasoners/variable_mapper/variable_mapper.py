@@ -6,6 +6,7 @@ from typing import Generic, Sequence, TypeVar
 import torch
 from jaxtyping import Bool, Float
 from torch import Tensor, nn
+import torch.nn.functional as F
 
 from spatialreasoners.misc.nn_module_tools import freeze
 from spatialreasoners.type_extensions import BatchUnstructuredExample, BatchVariables
@@ -37,11 +38,23 @@ class VariableMapper(nn.Module, Generic[T], ABC):
         self.cfg = cfg
         if cfg.autoencoder is not None:    
             self.autoencoder = get_autoencoder(cfg.autoencoder, unstructured_sample_shape)
-            freeze(self.autoencoder)
             self.unstructured_sample_shape = self.autoencoder.latent_shape
+            freeze(self.autoencoder)
         else:
             self.autoencoder = None
             self.unstructured_sample_shape = unstructured_sample_shape
+        
+        #rishi
+        self.density_proj = nn.Conv2d(
+            in_channels=1,      # input: 1-channel density map
+            out_channels=4,     # output: 4-channel SDXL-compatible latent
+            kernel_size=1,
+            bias=True
+        )
+        self.register_buffer("latent_scale", torch.tensor(cfg.autoencoder.scaling_factor), persistent=False)
+        nn.init.kaiming_normal_(self.density_proj.weight, mode='fan_out', nonlinearity='relu')
+        self.density_proj.weight.data *= 4.0  # Quadruple weights for stronger output
+        self.density_proj.bias.data.zero_()
     
     def state_dict(self, destination=None, prefix='', keep_vars=False):
         # Don't save the autoencoder 
@@ -150,7 +163,6 @@ class VariableMapper(nn.Module, Generic[T], ABC):
     ) -> Float[Tensor, "batch num_variables num_variables"]:
         return self._calculate_dependency_matrix().to(device)
 
-    @torch.no_grad()
     def unstructured_to_variables(self, batch_unstr: BatchUnstructuredExample) -> BatchVariables:
         """
         Transform input tensor to variable representation.
@@ -171,8 +183,18 @@ class VariableMapper(nn.Module, Generic[T], ABC):
             if "cached_latent" in batch_unstr:
                 encoding = self.autoencoder.tensor_to_encoding(batch_unstr["cached_latent"])
                 z_t = self.autoencoder.sample_latent(encoding)
-            else:
-                z_t = self.autoencoder.encode(batch_unstr["z_t"])
+            else:                
+                #rishi
+                # z_t = self.autoencoder.encode(batch_unstr["z_t"])
+                latent_h = self.unstructured_sample_shape[1]
+                latent_w = self.unstructured_sample_shape[2]
+                z_t = F.interpolate(
+                    batch_unstr["z_t"].float(),
+                    size=(latent_h, latent_w),
+                    mode='bilinear'
+                )
+                z_t = self.density_proj(z_t) * self.latent_scale * 8.0
+                #rishi
             
         else:
             # pixel space diffusion
@@ -186,7 +208,14 @@ class VariableMapper(nn.Module, Generic[T], ABC):
             mask = self.mask_unstructured_tensor_to_variables(batch_unstr["mask"])
         else:
             mask = None
-            
+        
+        #rishi
+        if "image" in batch_unstr["fixed_conditioning_fields"]:
+            image = self.autoencoder.encode(batch_unstr["fixed_conditioning_fields"]["image"])
+            image = self.unstructured_tensor_to_variables(image)
+            batch_unstr["fixed_conditioning_fields"]["image"] = image
+        #rishi
+        
         return BatchVariables(
             in_dataset_index=batch_unstr["in_dataset_index"],
             z_t=variables_z_t,

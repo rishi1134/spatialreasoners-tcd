@@ -1,0 +1,165 @@
+# @package _global_
+
+defaults:
+  # - /optimizer: default
+  - /time_sampler: mean_beta
+  - /denoising_model/flow: cosine 
+  - _self_
+  # - /inference_sampler: scheduled_sampler  # Use scheduled sampler with adaptive sampling
+
+  # # Use local dataset implementation
+  # - /dataset: fsc147
+
+validation_benchmarks: {} # override in experiment
+
+test_benchmarks:
+  sdxl_test:
+    evaluation:
+      samplers:
+        name: scheduled
+        sampling_schedule:
+          name: fixed
+          num_steps: 30
+
+trainer:
+  precision: bf16-mixed
+  max_steps: 100000
+  val_check_interval: 1000
+  accumulate_grad_batches: 2
+  log_every_n_steps: 50
+  detect_anomaly: false
+  validate: true
+  profile: false
+
+data_loader:
+  train:
+    batch_size: 4
+    num_workers: 4
+    persistent_workers: true
+  val:
+    batch_size: 4
+    num_workers: 4
+    persistent_workers: true
+  test:
+    batch_size: 4
+    num_workers: 4
+    persistent_workers: true
+
+dataset:
+  name: fsc147
+  root: "/fsc147"   # TODO: set your path
+  data_shape: [1, 512, 512]
+  latent_downscale_factor: 8
+  augment: true ######################################
+  max_count: 1000
+
+variable_mapper:
+  name: image
+  variable_patch_size: 4
+  dependency_matrix_sigma: 2.0
+  autoencoder:
+    name: kl_image
+    scaling_factor: 0.13025
+    pretrained_model_name: "madebyollin/sdxl-vae-fp16-fix"
+
+denoising_model:
+  parameterization: eps
+  denoiser_parameterization: eps
+  flow: 
+    variance: learned_range    ########################
+  learn_uncertainty: true ###################################
+  learn_variance: false
+  tokenizer:
+    name: image_conditioned_unet
+    image_channels: 4  # Orig image VAE conditioning channels
+    concat_mask: false
+    use_text_conditioning: true ##################################
+    openclip_model: "ViT-g-14"
+    openclip_pretrained: "laion2b_s12b_b42k"
+    clip_model: "openai/clip-vit-large-patch14"
+    freeze_text_encoders: true
+  denoiser:
+    name: unet
+    # SDXL-compatible denoiser configuration
+    hid_dims: [320, 640, 1280]
+    attention: [false, true, true]
+    num_blocks: 2
+    time_embedding_dim: 256
+    use_text_conditioning: true #######################################
+    res_block_cfg:
+      dropout: 0.1
+    attention_cfg:
+      num_head_channels: 64
+    crossattention_cfg: 
+      cross_attention_dim: 768 #(Dual Encoder : 768 + 1280)
+      dropout: 0.1
+      heads: 8
+      dim_head: 32
+  conditioning:
+    label: false
+    mask: false
+
+loss:
+  mu:
+    name: mse
+  sigma:
+    name: nll
+    weight: 0.01
+
+train:
+  step_offset: 0
+
+mode: test
+seed : 42
+
+optimizer:
+  name: AdamW
+  lr: 1e-5
+  kwargs:
+    weight_decay: 0.01
+  scheduler:
+    name: CosineAnnealingLR
+    interval: "step"
+    frequency: 1
+    kwargs:
+      T_max: 100000 # Corresponds to total training steps, for example
+      eta_min: 0.000001
+  gradient_clip_val: 1.0
+  gradient_clip_algorithm: "norm"
+
+checkpointing:
+  load: /spatialreasoners/outputs/checkpoints/epoch=9999-step=10000.ckpt
+  resume: true
+  save: False
+  save_top_k: 3
+  every_n_train_steps: 5000
+  every_n_train_steps_persistently: null
+
+torch:
+  float32_matmul_precision: high
+  cudnn_benchmark: false
+
+wandb:
+  project: srm-fsc147
+  entity: cvexp
+  mode: online
+  activated: false
+
+# Adaptive sampling configuration for uncertainty-based patch selection
+# inference_sampler:
+#   sampling_schedule:
+#     name: adaptive_softmax
+#     scale: 0.1
+#     max_clip_iter: 8
+#     finished_threshold: null
+#     max_steps: 100
+#     alpha: 0.5
+
+# Validation sampling configuration
+# validation_sampling:
+#   num_samples: 4
+#   num_inference_steps: 50
+#   guidance_scale: 7.5
+#   save_images: true
+#   log_to_wandb: true
+#   image_size: 1024

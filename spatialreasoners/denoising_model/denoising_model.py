@@ -99,7 +99,7 @@ class DenoisingModel(nn.Module, Generic[C]):
             t_input_for_network = scaled_logsnr_for_network  # Shape: [B, 1, N_vars]
         else:
             t_input_for_network = t_flow_adjusted  # Shape: [B, 1, N_vars]
-
+            
         model_inputs = self.tokenizer.variables_to_model_inputs(
             z_t=z_t,
             t=t_input_for_network,  # Use scaled logSNR for the network, shape [B, 1, N_vars]
@@ -125,7 +125,6 @@ class DenoisingModel(nn.Module, Generic[C]):
         )
 
         t_flow_get_param_expanded = t_flow_adjusted.unsqueeze(-1).repeat(1, 1, 1, z_t.shape[-1])
-
         mean_theta = getattr(self.flow, f"get_{self.cfg.parameterization}")(
             t=t_flow_get_param_expanded,  # Use adjusted (physics) time, shape [B, 1, N_vars, Dim]
             zt=z_t,

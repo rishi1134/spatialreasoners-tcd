@@ -1,6 +1,6 @@
 from dataclasses import dataclass, fields
 
-from jaxtyping import Float
+from jaxtyping import Float, Bool
 from torch import Tensor, nn
 
 from spatialreasoners.misc.nn_module_tools import constant_init
@@ -9,12 +9,14 @@ from ...embedding import Embedding
 from .embed_sequential import EmbedSequential
 from .multi_head_attention import MultiHeadAttention, MultiHeadAttentionCfg
 from .res_block import ResBlock, ResBlockCfg
+from .cross_attention import CrossAttention, CrossAttentionCfg
 
 
 @dataclass
 class BottleneckCfg:
     res_block_cfg: ResBlockCfg
     attention_cfg: MultiHeadAttentionCfg
+    crossattention_cfg: CrossAttentionCfg
 
 
 class Bottleneck(nn.Module):
@@ -26,23 +28,45 @@ class Bottleneck(nn.Module):
         in_dim: int,
         t_emb: Embedding,
         res_block_cfg: ResBlockCfg,
-        attention_cfg: MultiHeadAttentionCfg
+        attention_cfg: MultiHeadAttentionCfg,
+        crossattention_cfg: CrossAttentionCfg,
+        use_text_conditioning: bool = True
     ) -> None:
 
         super(Bottleneck, self).__init__()
-        self.blocks = EmbedSequential(
-            ResBlock.from_config(
-                res_block_cfg,
-                in_dim,
-                t_emb,
-            ),
-            MultiHeadAttention.from_config(attention_cfg, in_dim),
-            ResBlock.from_config(
-                res_block_cfg,
-                in_dim,
-                t_emb
+
+        if use_text_conditioning:
+            self.blocks = EmbedSequential(
+                ResBlock.from_config(
+                    res_block_cfg,
+                    in_dim,
+                    t_emb,
+                ),
+                MultiHeadAttention.from_config(attention_cfg, in_dim),
+
+                #rishi
+                CrossAttention.from_config(crossattention_cfg, in_dim),
+                    
+                ResBlock.from_config(
+                    res_block_cfg,
+                    in_dim,
+                    t_emb
+                )
             )
-        )
+        else:
+            self.blocks = EmbedSequential(
+                ResBlock.from_config(
+                    res_block_cfg,
+                    in_dim,
+                    t_emb,
+                ),
+                MultiHeadAttention.from_config(attention_cfg, in_dim),
+                ResBlock.from_config(
+                    res_block_cfg,
+                    in_dim,
+                    t_emb
+                )
+            )
     
     @classmethod
     def from_config(
@@ -67,6 +91,8 @@ class Bottleneck(nn.Module):
         self, 
         x: Float[Tensor, "batch dim height width"], 
         t: Float[Tensor, "batch 1 orig_height orig_width"],
-        c_emb: Float[Tensor, "#batch d_hid"] | None = None
+        c_emb: Float[Tensor, "#batch d_hid"] | None = None,
+        text_embeddings: Float[Tensor, "#batch d_hid"] | None = None,
+        text_embeddings_mask: Bool[Tensor, "#batch d_hid"] | None = None,
     ) -> Float[Tensor, "batch dim height width"]:
-        return self.blocks(x, t, c_emb)
+        return self.blocks(x, t, c_emb, text_embeddings=text_embeddings, text_embeddings_mask=text_embeddings_mask)

@@ -20,6 +20,8 @@ from .dataset_mnist_sudoku_9x9_lazy import (
     DatasetMnistSudoku9x9LazyCfg,
 )
 
+from .dataset_fsc147 import DatasetFSC147, DatasetFSC147Cfg
+
 __all__ = [
     "DatasetImage", "DatasetImageCfg",
     "DatasetCelebA", "DatasetCelebACfg",
@@ -32,4 +34,5 @@ __all__ = [
     "DatasetImageNet", "DatasetImageNetCfg",
     "DatasetMnist", "DatasetMnistCfg",
     "DatasetMnistSudoku9x9Lazy", "DatasetMnistSudoku9x9LazyCfg",
+    "DatasetFSC147", "DatasetFSC147Cfg"
 ]

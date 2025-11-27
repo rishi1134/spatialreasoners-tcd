@@ -3,7 +3,6 @@ from copy import copy
 from dataclasses import dataclass, field, fields
 
 from jaxtyping import Bool, Float, Int64
-from torch import Tensor, nn
 
 from spatialreasoners.misc.nn_module_tools import freeze
 
@@ -21,6 +20,7 @@ from .modules import (
     MultiHeadAttentionCfg,
     ResBlockCfg,
     UpsampleCfg,
+    CrossAttentionCfg
 )
 from .type_extensions import UNetModelInputs, UNetModelOutput
 
@@ -35,10 +35,15 @@ class UNetCfg(DenoiserCfg):
     attention_cfg: MultiHeadAttentionCfg = field(default_factory=MultiHeadAttentionCfg)
     downsample_cfg: DownsampleCfg = field(default_factory=DownsampleCfg)
     upsample_cfg: UpsampleCfg = field(default_factory=UpsampleCfg)
+    crossattention_cfg: CrossAttentionCfg = field(default_factory=CrossAttentionCfg)
     out_norm: Norm = "group"
     out_act: Activation = "silu"
     time_embedding_dim: int = 256
     has_bottleneck: bool = True
+
+    #rishi
+    use_text_conditioning: bool = True
+    #rishi
 
 @register_denoiser("unet", UNetCfg)
 class UNet(Denoiser[UNetCfg, UNetModelInputs, UNetModelOutput]):
@@ -49,9 +54,9 @@ class UNet(Denoiser[UNetCfg, UNetModelInputs, UNetModelOutput]):
         num_classes: int     | None = None
     ) -> None:
         super(UNet, self).__init__(cfg, tokenizer, num_classes)
-        
+
         self.t_emb = get_embedding(cfg.time_embedding, self.d_time_embedding)
-        
+    
         self.encoder = Encoder(
             in_dim=self.tokenizer.in_channels,
             t_emb=self.t_emb,
@@ -60,14 +65,18 @@ class UNet(Denoiser[UNetCfg, UNetModelInputs, UNetModelOutput]):
             num_blocks=self.cfg.num_blocks,
             res_block_cfg=self.cfg.res_block_cfg,
             attention_cfg=self.cfg.attention_cfg,
-            downsample_cfg=self.cfg.downsample_cfg
+            downsample_cfg=self.cfg.downsample_cfg,
+            crossattention_cfg=self.cfg.crossattention_cfg,
+            use_text_conditioning=self.cfg.use_text_conditioning
         )
         
         self.bottleneck = Bottleneck(
             in_dim=self.encoder.out_dim,
             t_emb=self.t_emb,
             res_block_cfg=self.cfg.res_block_cfg,
-            attention_cfg=self.cfg.attention_cfg
+            attention_cfg=self.cfg.attention_cfg,
+            crossattention_cfg=self.cfg.crossattention_cfg,
+            use_text_conditioning=self.cfg.use_text_conditioning
         ) if self.cfg.has_bottleneck else None
 
         self.decoder = Decoder(
@@ -79,7 +88,9 @@ class UNet(Denoiser[UNetCfg, UNetModelInputs, UNetModelOutput]):
             num_blocks=self.cfg.num_blocks,
             res_block_cfg=self.cfg.res_block_cfg,
             attention_cfg=self.cfg.attention_cfg,
-            upsample_cfg=self.cfg.upsample_cfg
+            upsample_cfg=self.cfg.upsample_cfg,
+            crossattention_cfg=self.cfg.crossattention_cfg,
+            use_text_conditioning=self.cfg.use_text_conditioning
         )
         self.init_weights()
         
@@ -98,10 +109,11 @@ class UNet(Denoiser[UNetCfg, UNetModelInputs, UNetModelOutput]):
         sample: bool = False
     ) -> UNetModelOutput:
         c_emb = self.embed_conditioning(model_inputs.label, model_inputs.label_mask)
-        h, hs = self.encoder(model_inputs.z_t, model_inputs.t, c_emb)
+        # t_emb = self.t_emb(model_inputs.t) #rishi ##why tf????? you dumb idiot
+        h, hs = self.encoder(model_inputs.z_t, model_inputs.t, c_emb, model_inputs.text_embeddings) #rishi
         if self.bottleneck is not None:
-            h = self.bottleneck(h, model_inputs.t, c_emb)
-        out = self.decoder(h, hs, model_inputs.t, c_emb)
+            h = self.bottleneck(h, model_inputs.t, c_emb, model_inputs.text_embeddings) #rishi
+        out = self.decoder(h, hs, model_inputs.t, c_emb, model_inputs.text_embeddings) #rishi
         return out
     
     @property

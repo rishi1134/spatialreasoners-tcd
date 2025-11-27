@@ -20,7 +20,7 @@ import spatialreasoners as sr
 # Step 1: Import spiral classes to register them
 import src  # This imports and registers all spiral components 
 
-@sr.config_main(config_path="configs", config_name="main_spiral")
+@sr.config_main(config_path="example_project/configs", config_name="sdxl_fsc147")
 def demo_spiral_training(cfg):
     """Demonstrate spiral training with @sr.config_main decorator."""
     

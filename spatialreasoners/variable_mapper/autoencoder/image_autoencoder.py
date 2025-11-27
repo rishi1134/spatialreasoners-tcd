@@ -4,6 +4,7 @@ from typing import Any, Sequence, TypeVar
 
 from jaxtyping import Float
 from torch import Tensor
+import torch.nn as nn
 
 from .autoencoder import Autoencoder, AutoencoderCfg
 

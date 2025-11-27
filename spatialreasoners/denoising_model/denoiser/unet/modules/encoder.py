@@ -2,7 +2,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, fields
 from math import ceil
 
-from jaxtyping import Float
+from jaxtyping import Float, Bool
 from torch import Tensor, nn
 
 from spatialreasoners.misc.nn_module_tools import constant_init
@@ -13,6 +13,7 @@ from .downsample import Downsample, DownsampleCfg
 from .embed_sequential import EmbedSequential
 from .multi_head_attention import MultiHeadAttention, MultiHeadAttentionCfg
 from .res_block import ResBlock, ResBlockCfg
+from .cross_attention import CrossAttention, CrossAttentionCfg
 
 
 @dataclass
@@ -23,6 +24,7 @@ class EncoderCfg:
     res_block_cfg: ResBlockCfg
     attention_cfg: MultiHeadAttentionCfg
     downsample_cfg: DownsampleCfg
+    crossattention_cfg: CrossAttentionCfg
 
 
 class Encoder(nn.Module):
@@ -35,7 +37,9 @@ class Encoder(nn.Module):
         num_blocks: int | list[int],
         res_block_cfg: ResBlockCfg,
         attention_cfg: MultiHeadAttentionCfg,
-        downsample_cfg: DownsampleCfg
+        downsample_cfg: DownsampleCfg,
+        crossattention_cfg: CrossAttentionCfg,
+        use_text_conditioning: bool = True
     ) -> None:
         super(Encoder, self).__init__()
         self.blocks = nn.ModuleList([
@@ -69,6 +73,13 @@ class Encoder(nn.Module):
                         attention_cfg,
                         cur_dim
                     ))
+
+                    if use_text_conditioning:
+                        layers.append(CrossAttention(
+                            query_dim=cur_dim,
+                            cross_attention_dim=crossattention_cfg.cross_attention_dim
+                        ))
+
                 self.blocks.append(EmbedSequential(*layers))
                 self.channels_list.append(cur_dim)
             
@@ -81,6 +92,7 @@ class Encoder(nn.Module):
                 self.num_downsamples += 1
                 self.channels_list.append(cur_dim)
         self.out_dim = cur_dim
+        self.use_text_conditioning = use_text_conditioning
 
     @classmethod
     def from_config(
@@ -116,7 +128,9 @@ class Encoder(nn.Module):
         self, 
         x: Float[Tensor, "batch dim height width"], 
         t: Float[Tensor, "batch 1 height width"],
-        c_emb: Float[Tensor, "#batch d_hid"] | None = None
+        c_emb: Float[Tensor, "#batch d_hid"] | None = None,
+        text_embeddings: Float[Tensor, "#batch d_hid"] | None = None,
+        text_embeddings_mask: Bool[Tensor, "#batch d_hid"] | None = None,
     ) -> tuple[
         Float[Tensor, "batch d_out out_height out_width"], 
         list[Float[Tensor, "batch _ _ _"]]
@@ -124,6 +138,20 @@ class Encoder(nn.Module):
         h, hs = x, []
         # forward downsample blocks
         for block in self.blocks:
-            h = block(h, t, c_emb)
+            #rishi
+            if isinstance(block, CrossAttention) and text_embeddings is not None:
+                # Reshape x for cross-attention: [batch, channels, height, width] -> [batch, height*width, channels]
+                b, c, height, width = h.shape
+                h_flat = h.view(b, c, height * width).transpose(1, 2)  # [batch, h*w, channels]
+                
+                # Apply cross-attention
+                h_attended = block(h_flat, text_embeddings, text_embeddings_mask)
+                
+                # Reshape back: [batch, h*w, channels] -> [batch, channels, height, width]
+                h = h_attended.transpose(1, 2).view(b, c, height, width)
+                
+            #rishi
+            else:
+                h = block(h, t, c_emb, text_embeddings=text_embeddings, text_embeddings_mask=text_embeddings_mask)
             hs.append(h)
         return h, hs

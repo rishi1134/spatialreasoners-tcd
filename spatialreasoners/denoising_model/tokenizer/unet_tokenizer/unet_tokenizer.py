@@ -81,7 +81,6 @@ class UNetTokenizer(Tokenizer[T_CFG, UNetModelInputs, UNetModelOutput]):
         num_times: int,
     ) -> TokenizerOutputs:
         num_image_channels = self.variable_mapper.num_image_channels
-
         mean_theta_image = model_outputs[:, :num_image_channels]
         mean_theta = self.variable_mapper.unstructured_tensor_to_variables(
             mean_theta_image
@@ -106,8 +105,8 @@ class UNetTokenizer(Tokenizer[T_CFG, UNetModelInputs, UNetModelOutput]):
 
         return TokenizerOutputs(
             mean_theta=mean_theta,
-            variance_theta=v_theta,
-            logvar_theta=logvar_theta,
+            variance_theta=v_theta if self.predict_variance else None,
+            logvar_theta=logvar_theta if self.predict_uncertainty else None,
         )
 
     @property
